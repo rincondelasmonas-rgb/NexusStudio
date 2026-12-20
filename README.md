@@ -1,5 +1,7 @@
-# Calculadora
+# NEXUS Studio
 
-Científica, conversor, gráficas, dinero, estadística, redes y bases.
+Editor de video profesional para Android (Kotlin + Jetpack Compose + Media3).
 
-APK: pestaña Actions > Compilar APK > Calculadora-apk
+Estado: preparando la Fase 1 (arquitectura y estructura del proyecto).
+
+La calculadora anterior esta guardada en la rama `respaldo-calculadora`.
