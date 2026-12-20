@@ -9,7 +9,7 @@ plugins {
 }
 
 // Configuración común de todos los módulos Android: un solo lugar para SDK y Java.
-val nexusCompileSdk = 36
+val nexusCompileSdk = 37
 val nexusMinSdk = 26
 
 subprojects {
