@@ -9,13 +9,15 @@ plugins {
 }
 
 // Configuración común de todos los módulos Android: un solo lugar para SDK y Java.
-val nexusCompileSdk = 37
+// compileSdk 37.1: lo exigen Compose 1.13, core 1.20 y lifecycle 2.11.
 val nexusMinSdk = 26
 
 subprojects {
     plugins.withId("com.android.library") {
         extensions.configure(LibraryExtension::class.java) {
-            compileSdk = nexusCompileSdk
+            compileSdk {
+                version = release(37) { minorApiLevel = 1 }
+            }
             defaultConfig {
                 minSdk = nexusMinSdk
             }
@@ -27,7 +29,9 @@ subprojects {
     }
     plugins.withId("com.android.application") {
         extensions.configure(ApplicationExtension::class.java) {
-            compileSdk = nexusCompileSdk
+            compileSdk {
+                version = release(37) { minorApiLevel = 1 }
+            }
             defaultConfig {
                 minSdk = nexusMinSdk
             }
