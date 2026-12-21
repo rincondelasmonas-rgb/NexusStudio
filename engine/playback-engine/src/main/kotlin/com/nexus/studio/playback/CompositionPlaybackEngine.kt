@@ -74,6 +74,8 @@ class CompositionPlaybackEngine(
     private var ticker: Job? = null
 
     private val slots = mutableListOf<Slot>()
+    /** Tamaño ya conocido de cada archivo: el reproductor no siempre vuelve a avisarlo. */
+    private val sizes = HashMap<String, CanvasSize>()
     private val clock = TransportClock()
     private var timeline = Timeline(FrameRate.FPS_30)
     private var assets = AssetResolver { null }
@@ -296,8 +298,8 @@ class CompositionPlaybackEngine(
         if (newFile) {
             slot.input?.let { compositor.clearInput(it.id) }
             slot.failed = false
-            slot.width = 0
-            slot.height = 0
+            slot.width = sizes[cue.uri]?.width ?: 0
+            slot.height = sizes[cue.uri]?.height ?: 0
             player.setMediaItem(MediaItem.fromUri(cue.uri), targetMs)
             player.prepare()
             slot.seekedMs = targetMs
@@ -370,15 +372,14 @@ class CompositionPlaybackEngine(
     }
 
     private fun listenerFor(slot: Slot) = object : Player.Listener {
-        override fun onVideoSizeChanged(videoSize: VideoSize) {
-            if (videoSize.width <= 0 || videoSize.height <= 0) return
-            slot.width = (videoSize.width * videoSize.pixelWidthHeightRatio).roundToInt()
-            slot.height = videoSize.height
-            // Se hace fuera del aviso del reproductor para no modificarlo desde dentro.
-            scope.launch(Dispatchers.Main) { sync(forceSeek = false) }
-        }
+        override fun onVideoSizeChanged(videoSize: VideoSize) = captureSize(slot)
 
-        override fun onPlaybackStateChanged(playbackState: Int) = publish()
+        override fun onRenderedFirstFrame() = captureSize(slot)
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) captureSize(slot)
+            publish()
+        }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY) scope.launch(Dispatchers.Main) { pause() }
@@ -386,6 +387,22 @@ class CompositionPlaybackEngine(
 
         override fun onPlayerError(error: PlaybackException) {
             scope.launch(Dispatchers.Main) { handleError(slot, error) }
+        }
+    }
+
+    private fun captureSize(slot: Slot) {
+        // Se hace fuera del aviso del reproductor para no modificarlo desde dentro.
+        scope.launch(Dispatchers.Main) {
+            if (released || !slot.visual || slot !in slots) return@launch
+            val uri = slot.uri ?: return@launch
+            val size = slot.player.videoSize
+            if (size.width <= 0 || size.height <= 0) return@launch
+            val width = (size.width * size.pixelWidthHeightRatio).roundToInt()
+            if (width == slot.width && size.height == slot.height) return@launch
+            slot.width = width
+            slot.height = size.height
+            sizes[uri] = CanvasSize(width, size.height)
+            sync(forceSeek = false)
         }
     }
 
