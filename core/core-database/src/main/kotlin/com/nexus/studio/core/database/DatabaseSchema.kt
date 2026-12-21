@@ -1,8 +1,8 @@
 package com.nexus.studio.core.database
 
 /**
- * Esquema de la base de datos de proyectos. Room y las entidades se añaden en
- * la Fase 2, junto con la importación de archivos y la biblioteca de proyectos.
+ * Datos generales de la base de datos. Si se cambian las tablas hay que subir
+ * [VERSION] y escribir la migración correspondiente: nunca borrar los datos del usuario.
  */
 object DatabaseSchema {
     const val NAME = "nexus_studio.db"

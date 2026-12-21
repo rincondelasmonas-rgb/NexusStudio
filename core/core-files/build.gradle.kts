@@ -8,4 +8,7 @@ android {
 
 dependencies {
     api(project(":core:core-common"))
+    api(libs.coroutines.core)
+
+    testImplementation(libs.junit)
 }

@@ -5,7 +5,5 @@ data class FileRef(
     val uri: String,
     val displayName: String?,
     val sizeBytes: Long?,
+    val mimeType: String?,
 )
-
-/** Estado de un archivo original usado por un proyecto. */
-enum class FileAvailability { AVAILABLE, MISSING, NO_PERMISSION }

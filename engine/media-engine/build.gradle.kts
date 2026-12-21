@@ -9,4 +9,9 @@ android {
 dependencies {
     api(project(":core:core-common"))
     api(project(":core:core-files"))
+    api(project(":engine:project-engine"))
+    implementation(libs.coroutines.core)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
 }

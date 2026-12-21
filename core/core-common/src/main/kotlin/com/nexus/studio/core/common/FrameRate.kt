@@ -39,6 +39,27 @@ data class FrameRate(val num: Int, val den: Int) {
     companion object {
         private const val MICROS_PER_SECOND = 1_000_000L
 
+        /**
+         * Convierte una tasa aproximada (la que informan los archivos: 29.97,
+         * 23.976, 59.94...) a la fracción exacta más cercana. Los valores NTSC
+         * se reconocen por separado; el resto se redondea al entero más cercano.
+         * Devuelve null si el valor no es utilizable (cero, negativo, NaN o
+         * absurdo): quien llama decide el valor por defecto.
+         */
+        fun fromApproximate(fps: Double): FrameRate? {
+            if (fps.isNaN() || fps.isInfinite() || fps < 1.0 || fps > 1000.0) return null
+            val ntsc = listOf(
+                FrameRate(24000, 1001),
+                FPS_29_97,
+                FrameRate(48000, 1001),
+                FPS_59_94,
+                FrameRate(120000, 1001),
+            )
+            ntsc.firstOrNull { kotlin.math.abs(it.asDouble - fps) < 0.01 }?.let { return it }
+            val rounded = Math.round(fps).toInt()
+            return FrameRate(rounded, 1)
+        }
+
         val FPS_24 = FrameRate(24, 1)
         val FPS_25 = FrameRate(25, 1)
         val FPS_30 = FrameRate(30, 1)
