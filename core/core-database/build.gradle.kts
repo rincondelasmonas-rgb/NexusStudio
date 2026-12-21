@@ -14,7 +14,7 @@ ksp {
 
 dependencies {
     api(project(":engine:project-engine"))
-    implementation(libs.room.runtime)
+    api(libs.room.runtime)
     ksp(libs.room.compiler)
 
     testImplementation(libs.junit)
