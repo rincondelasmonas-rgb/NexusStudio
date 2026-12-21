@@ -64,6 +64,7 @@ internal fun LazyListScope.mediaBinItems(
     onImport: () -> Unit,
     onSelect: (String) -> Unit,
     onRelink: (String) -> Unit,
+    onAddToTimeline: (String) -> Unit,
     onRemove: (Asset) -> Unit,
 ) {
     item(key = "bin-header") {
@@ -113,6 +114,7 @@ internal fun LazyListScope.mediaBinItems(
             thumbnails = thumbnails,
             onSelect = { onSelect(asset.id) },
             onRelink = { onRelink(asset.id) },
+            onAddToTimeline = { onAddToTimeline(asset.id) },
             onRemove = { onRemove(asset) },
         )
     }
@@ -126,6 +128,7 @@ private fun AssetRow(
     thumbnails: ThumbnailProvider,
     onSelect: () -> Unit,
     onRelink: () -> Unit,
+    onAddToTimeline: () -> Unit,
     onRemove: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -177,6 +180,8 @@ private fun AssetRow(
                 }
                 if (problem) {
                     NexusOutlinedButton(text = "Relocalizar", onClick = onRelink)
+                } else {
+                    NexusOutlinedButton(text = "Añadir a la línea", onClick = onAddToTimeline)
                 }
             }
 
@@ -188,6 +193,14 @@ private fun AssetRow(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Añadir a la línea de tiempo") },
+                        enabled = !problem,
+                        onClick = {
+                            menuOpen = false
+                            onAddToTimeline()
+                        },
+                    )
                     DropdownMenuItem(text = { Text("Relocalizar archivo") }, onClick = {
                         menuOpen = false
                         onRelink()

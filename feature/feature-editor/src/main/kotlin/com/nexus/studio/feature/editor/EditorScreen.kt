@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -122,6 +124,8 @@ fun EditorScreen(controller: EditorController, onBack: () -> Unit) {
                                 .padding(Spacing.Page),
                         ) {
                             PlayerPanel(state, playback, controller)
+                            Spacer(Modifier.height(Spacing.Card))
+                            TimelinePanel(state, playback, controller)
                         }
                         LazyColumn(
                             modifier = Modifier
@@ -131,7 +135,7 @@ fun EditorScreen(controller: EditorController, onBack: () -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(Spacing.Small),
                         ) {
                             noticeItems(state, controller::dismissNotice)
-                            mediaBinItems(state, controller.thumbnails, { startImport() }, controller::select, startRelink, { removeTarget = it })
+                            mediaBinItems(state, controller.thumbnails, { startImport() }, controller::select, startRelink, controller::addToTimeline, { removeTarget = it })
                         }
                     }
                 } else {
@@ -142,7 +146,8 @@ fun EditorScreen(controller: EditorController, onBack: () -> Unit) {
                     ) {
                         noticeItems(state, controller::dismissNotice)
                         item(key = "player") { PlayerPanel(state, playback, controller) }
-                        mediaBinItems(state, controller.thumbnails, { startImport() }, controller::select, startRelink, { removeTarget = it })
+                        item(key = "timeline") { TimelinePanel(state, playback, controller) }
+                        mediaBinItems(state, controller.thumbnails, { startImport() }, controller::select, startRelink, controller::addToTimeline, { removeTarget = it })
                     }
                 }
             }

@@ -56,7 +56,11 @@ internal fun PlayerPanel(
     modifier: Modifier = Modifier,
 ) {
     val selected = state.selectedAsset
-    val frameRate = selected?.frameRate ?: state.project?.frameRate ?: FrameRate.FPS_30
+    val frameRate = if (state.monitor == Monitor.TIMELINE) {
+        state.project?.frameRate ?: FrameRate.FPS_30
+    } else {
+        selected?.frameRate ?: state.project?.frameRate ?: FrameRate.FPS_30
+    }
     val hasMedia = playback.duration.value > 0
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(Spacing.Small)) {
@@ -128,9 +132,11 @@ internal fun PlayerPanel(
 
 @Composable
 private fun VideoArea(state: EditorUiState, playback: PlaybackState, controller: EditorController) {
-    val selected = state.selectedAsset
-    val assetWidth = selected?.width
-    val assetHeight = selected?.height
+    val inTimeline = state.monitor == Monitor.TIMELINE
+    val selected = if (inTimeline) null else state.selectedAsset
+    val projectSize = state.project?.resolution
+    val assetWidth = if (inTimeline) projectSize?.width else selected?.width
+    val assetHeight = if (inTimeline) projectSize?.height else selected?.height
     val ratio = when {
         playback.videoWidth > 0 && playback.videoHeight > 0 -> playback.videoWidth.toFloat() / playback.videoHeight
         assetWidth != null && assetHeight != null && assetHeight > 0 -> assetWidth.toFloat() / assetHeight
@@ -166,6 +172,7 @@ private fun VideoArea(state: EditorUiState, playback: PlaybackState, controller:
 
                 val message = when {
                     playback.error != null -> playback.error
+                    inTimeline -> if (playback.duration.value <= 0) "La línea de tiempo está vacía" else null
                     selected == null -> "Importa o elige un medio para verlo aquí"
                     !selected.hasVideo -> "Solo audio · ${selected.displayName}"
                     else -> null

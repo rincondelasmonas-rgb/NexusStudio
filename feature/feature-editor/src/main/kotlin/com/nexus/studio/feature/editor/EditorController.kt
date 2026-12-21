@@ -3,6 +3,7 @@ package com.nexus.studio.feature.editor
 import android.view.Surface
 import com.nexus.studio.core.common.FileAvailability
 import com.nexus.studio.core.common.FrameRate
+import com.nexus.studio.core.common.IdGenerator
 import com.nexus.studio.core.common.Formatters
 import com.nexus.studio.core.common.TimeRange
 import com.nexus.studio.core.common.TimeUs
@@ -19,7 +20,22 @@ import com.nexus.studio.project.Project
 import com.nexus.studio.project.ProjectRepository
 import com.nexus.studio.project.ProjectSession
 import com.nexus.studio.project.SaveState
+import com.nexus.studio.timeline.AddClip
+import com.nexus.studio.timeline.AddTrack
 import com.nexus.studio.timeline.Clip
+import com.nexus.studio.timeline.DeleteClip
+import com.nexus.studio.timeline.EditCommand
+import com.nexus.studio.timeline.EditRejectedException
+import com.nexus.studio.timeline.LinearEditHistory
+import com.nexus.studio.timeline.MoveClip
+import com.nexus.studio.timeline.RemoveTrack
+import com.nexus.studio.timeline.SetTrackFlags
+import com.nexus.studio.timeline.SplitClip
+import com.nexus.studio.timeline.TrimClip
+import com.nexus.studio.timeline.TrimEdge
+import com.nexus.studio.timeline.clipAt
+import com.nexus.studio.timeline.locate
+import com.nexus.studio.timeline.track
 import com.nexus.studio.timeline.Timeline
 import com.nexus.studio.timeline.Track
 import com.nexus.studio.timeline.TrackType
@@ -38,6 +54,9 @@ import kotlinx.coroutines.withContext
 /** Aviso para el usuario; el [id] sirve para cerrar uno concreto. */
 data class Notice(val id: Long, val text: String, val isError: Boolean)
 
+/** Qué muestra el reproductor: un medio suelto (origen) o el montaje completo (línea de tiempo). */
+enum class Monitor { SOURCE, TIMELINE }
+
 data class EditorUiState(
     val loading: Boolean = true,
     /** Si no es null, el proyecto no se pudo abrir y este es el motivo. */
@@ -48,9 +67,23 @@ data class EditorUiState(
     val selectedAssetId: String? = null,
     val importing: Boolean = false,
     val notices: List<Notice> = emptyList(),
+    val monitor: Monitor = Monitor.SOURCE,
+    val selectedClipId: String? = null,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+    val undoLabel: String? = null,
+    val redoLabel: String? = null,
+    /** Zoom de la línea de tiempo: píxeles (dp) por segundo. */
+    val pixelsPerSecond: Float = DEFAULT_ZOOM,
 ) {
     val selectedAsset: Asset? get() = project?.asset(selectedAssetId ?: return null)
+    val timeline: Timeline? get() = project?.timeline
+    val hasClips: Boolean get() = timeline?.tracks?.any { it.clips.isNotEmpty() } == true
 }
+
+const val MIN_ZOOM = 10f
+const val MAX_ZOOM = 600f
+const val DEFAULT_ZOOM = 80f
 
 /**
  * Lógica del editor: abre el proyecto, guarda solo, importa y relocaliza
@@ -67,6 +100,7 @@ class EditorController(
     private val engine: PlaybackEngine,
     private val appScope: CoroutineScope,
     private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val ids: IdGenerator = IdGenerator.RANDOM,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val sessionScope = CoroutineScope(SupervisorJob() + workDispatcher)
@@ -76,6 +110,9 @@ class EditorController(
     val playback: StateFlow<PlaybackState> get() = engine.state
 
     private var session: ProjectSession? = null
+    private var history: LinearEditHistory? = null
+    private val undoLabels = ArrayDeque<String>()
+    private val redoLabels = ArrayDeque<String>()
     private var nextNoticeId = 1L
 
     init {
@@ -118,11 +155,13 @@ class EditorController(
     private fun start(project: Project, notice: String?) {
         val s = ProjectSession(project, repository, sessionScope)
         session = s
+        history = LinearEditHistory(project.timeline)
         _state.update { it.copy(loading = false, project = project) }
         scope.launch { s.project.collect { p -> _state.update { it.copy(project = p) } } }
         scope.launch { s.saveState.collect { st -> _state.update { it.copy(saveState = st) } } }
         if (notice != null) addNotice(notice, isError = false)
         refreshAvailability()
+        if (project.timeline.tracks.any { it.clips.isNotEmpty() }) showTimeline()
     }
 
     // --- archivos ausentes ------------------------------------------------------------------------
@@ -196,21 +235,36 @@ class EditorController(
                 )
                 return@launch
             }
-            _state.update { it.copy(selectedAssetId = asset.id) }
+            _state.update { it.copy(selectedAssetId = asset.id, monitor = Monitor.SOURCE) }
             loadInViewer(asset)
         }
     }
 
     fun removeAsset(assetId: String) {
         val s = session ?: return
-        if (_state.value.selectedAssetId == assetId) {
+        val inSource = _state.value.monitor == Monitor.SOURCE
+        if (inSource && _state.value.selectedAssetId == assetId) {
             engine.pause()
             engine.load(Timeline(s.project.value.frameRate, emptyList())) { null }
-            _state.update { it.copy(selectedAssetId = null) }
         }
         thumbnails.forget(assetId)
         s.update { it.withoutAsset(assetId) }
-        _state.update { it.copy(availability = it.availability - assetId) }
+        // Quitar un medio también quita sus clips: ese cambio no es deshacible, así que se empieza un historial nuevo.
+        history = LinearEditHistory(s.project.value.timeline)
+        undoLabels.clear()
+        redoLabels.clear()
+        _state.update {
+            it.copy(
+                availability = it.availability - assetId,
+                selectedAssetId = it.selectedAssetId.takeIf { id -> id != assetId },
+                selectedClipId = it.selectedClipId?.takeIf { id -> s.project.value.timeline.locate(id) != null },
+                canUndo = false,
+                canRedo = false,
+                undoLabel = null,
+                redoLabel = null,
+            )
+        }
+        if (!inSource) reloadTimeline(keepPosition = true)
     }
 
     /** Apunta un medio ausente a otro archivo, conservando su identidad para que los clips sigan funcionando. */
@@ -238,7 +292,11 @@ class EditorController(
                         },
                         isError = different,
                     )
-                    if (_state.value.selectedAssetId == assetId) loadInViewer(asset)
+                    if (_state.value.monitor == Monitor.SOURCE && _state.value.selectedAssetId == assetId) {
+                        loadInViewer(asset)
+                    } else if (_state.value.monitor == Monitor.TIMELINE) {
+                        reloadTimeline(keepPosition = true)
+                    }
                 }
             }
         }
@@ -258,6 +316,183 @@ class EditorController(
         )
         engine.load(Timeline(rate, listOf(track))) { id -> session?.project?.value?.asset(id)?.uri }
     }
+
+
+    // --- línea de tiempo ------------------------------------------------------------------------------
+
+    /** Cambia el reproductor al montaje completo. */
+    fun showTimeline() {
+        _state.update { it.copy(monitor = Monitor.TIMELINE) }
+        reloadTimeline(keepPosition = false)
+    }
+
+    private fun reloadTimeline(keepPosition: Boolean) {
+        val project = session?.project?.value ?: return
+        val position = if (keepPosition) engine.state.value.position else TimeUs.ZERO
+        engine.load(project.timeline) { id -> session?.project?.value?.asset(id)?.uri }
+        if (position.value > 0 && project.timeline.duration.value > 0) engine.seek(position)
+    }
+
+    /** Aplica una edición: la registra en el historial, guarda el proyecto y actualiza la vista previa. */
+    private fun edit(command: EditCommand): Boolean {
+        val h = history ?: return false
+        val before = h.timeline
+        try {
+            h.execute(command)
+        } catch (e: EditRejectedException) {
+            addNotice(e.message ?: "No se pudo hacer esa edición.", isError = true)
+            return false
+        }
+        if (h.timeline == before) return true // no cambió nada: no ensucia el historial
+        undoLabels.addLast(command.label)
+        if (undoLabels.size > MAX_HISTORY) undoLabels.removeFirst()
+        redoLabels.clear()
+        commitTimeline()
+        return true
+    }
+
+    private fun commitTimeline() {
+        val h = history ?: return
+        val s = session ?: return
+        val timeline = h.timeline
+        if (s.project.value.timeline != timeline) s.update { it.copy(timeline = timeline) }
+        _state.update {
+            it.copy(
+                monitor = Monitor.TIMELINE,
+                selectedClipId = it.selectedClipId?.takeIf { id -> timeline.locate(id) != null },
+                canUndo = h.canUndo,
+                canRedo = h.canRedo,
+                undoLabel = undoLabels.lastOrNull(),
+                redoLabel = redoLabels.lastOrNull(),
+            )
+        }
+        reloadTimeline(keepPosition = true)
+    }
+
+    fun undo() {
+        val h = history ?: return
+        if (!h.canUndo) return
+        h.undo()
+        undoLabels.removeLastOrNull()?.let { redoLabels.addLast(it) }
+        commitTimeline()
+    }
+
+    fun redo() {
+        val h = history ?: return
+        if (!h.canRedo) return
+        h.redo()
+        redoLabels.removeLastOrNull()?.let { undoLabels.addLast(it) }
+        commitTimeline()
+    }
+
+    fun selectClip(clipId: String?) = _state.update { it.copy(selectedClipId = clipId) }
+
+    fun setZoom(pixelsPerSecond: Float) =
+        _state.update { it.copy(pixelsPerSecond = pixelsPerSecond.coerceIn(MIN_ZOOM, MAX_ZOOM)) }
+
+    /** Mueve el cabezal por la línea de tiempo (cambiando antes al montaje si se estaba viendo un medio). */
+    fun seekTimeline(position: TimeUs) {
+        if (_state.value.monitor != Monitor.TIMELINE) showTimeline()
+        engine.pause()
+        engine.seek(position)
+    }
+
+    /** Pone el medio al final de la pista que le corresponde (video, o audio si no tiene imagen). */
+    fun addToTimeline(assetId: String) {
+        val h = history ?: return
+        val project = session?.project?.value ?: return
+        val asset = project.asset(assetId) ?: return
+        if (asset.duration.value <= 0) {
+            addNotice("${asset.displayName} no tiene duración y no se puede añadir.", isError = true)
+            return
+        }
+        val type = if (asset.hasVideo) TrackType.VIDEO else TrackType.AUDIO
+        val track = h.timeline.tracks.firstOrNull { it.type == type && !it.locked }
+        if (track == null) {
+            addNotice(
+                if (type == TrackType.VIDEO) "No hay ninguna pista de video libre. Añade una o desbloquéala." else "No hay ninguna pista de audio libre. Añade una o desbloquéala.",
+                isError = true,
+            )
+            return
+        }
+        val start = track.clips.maxOfOrNull { it.timelineRange.end } ?: TimeUs.ZERO
+        val clip = Clip(ids.newId(), asset.id, TimeRange(start, start + asset.duration))
+        if (edit(AddClip(track.id, clip))) {
+            _state.update { it.copy(selectedClipId = clip.id) }
+            engine.seek(start)
+        }
+    }
+
+    /** Corta en el cabezal el clip seleccionado, o el que haya bajo el cabezal si no hay ninguno seleccionado. */
+    fun splitAtPlayhead() {
+        val h = history ?: return
+        val project = session?.project?.value ?: return
+        if (_state.value.monitor != Monitor.TIMELINE) {
+            addNotice("Para cortar, mira primero la línea de tiempo.", isError = false)
+            return
+        }
+        val timeline = h.timeline
+        // El corte cae exactamente en un fotograma.
+        val rate = project.frameRate
+        val at = rate.frameToTime(rate.timeToFrame(engine.state.value.position))
+        val selected = _state.value.selectedClipId?.let { timeline.locate(it) }
+        val target = if (selected != null && at in selected.clip.timelineRange) {
+            selected.clip
+        } else {
+            timeline.tracks.firstNotNullOfOrNull { t -> timeline.clipAt(t.id, at) }
+        }
+        if (target == null) {
+            addNotice("Pon el cabezal sobre el clip que quieres cortar.", isError = true)
+            return
+        }
+        val rightId = ids.newId()
+        if (edit(SplitClip(target.id, at, rightId))) _state.update { it.copy(selectedClipId = rightId) }
+    }
+
+    fun deleteSelected(closeGap: Boolean) {
+        val id = _state.value.selectedClipId
+        if (id == null) {
+            addNotice("Toca un clip para seleccionarlo.", isError = false)
+            return
+        }
+        if (edit(DeleteClip(id, ripple = closeGap))) _state.update { it.copy(selectedClipId = null) }
+    }
+
+    fun moveClip(clipId: String, newStart: TimeUs, targetTrackId: String?) {
+        edit(MoveClip(clipId, newStart, targetTrackId))
+    }
+
+    fun trimClip(clipId: String, edge: TrimEdge, newTime: TimeUs) {
+        val timeline = history?.timeline ?: return
+        val assetId = timeline.locate(clipId)?.clip?.assetId
+        val sourceDuration = assetId?.let { session?.project?.value?.asset(it)?.duration }
+        edit(TrimClip(clipId, edge, newTime, sourceDuration))
+    }
+
+    fun addTrack(type: TrackType) {
+        val h = history ?: return
+        val count = h.timeline.tracks.count { it.type == type }
+        if (count >= MAX_TRACKS_PER_TYPE) {
+            addNotice("Ya hay $MAX_TRACKS_PER_TYPE pistas de ese tipo, que es el máximo.", isError = true)
+            return
+        }
+        // Las pistas de video nuevas van arriba (capa superior); las de audio, abajo.
+        val index = if (type == TrackType.VIDEO) 0 else null
+        edit(AddTrack(Track(ids.newId(), type), index))
+    }
+
+    fun removeTrack(trackId: String) {
+        val track = history?.timeline?.track(trackId) ?: return
+        if (track.clips.isNotEmpty()) {
+            addNotice("Vacía la pista antes de eliminarla (tiene ${track.clips.size} clips).", isError = true)
+            return
+        }
+        edit(RemoveTrack(trackId))
+    }
+
+    fun setTrackLocked(trackId: String, locked: Boolean) { edit(SetTrackFlags(trackId, locked = locked)) }
+    fun setTrackHidden(trackId: String, hidden: Boolean) { edit(SetTrackFlags(trackId, hidden = hidden)) }
+    fun setTrackMuted(trackId: String, muted: Boolean) { edit(SetTrackFlags(trackId, muted = muted)) }
 
     // --- reproductor --------------------------------------------------------------------------------
 
@@ -303,5 +538,7 @@ class EditorController(
 
     private companion object {
         const val MAX_NOTICES = 4
+        const val MAX_TRACKS_PER_TYPE = 8
+        const val MAX_HISTORY = 200
     }
 }
