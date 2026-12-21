@@ -177,4 +177,26 @@ class ProjectCodecTest {
             assertTrue(e.message!!.contains("subir"))
         }
     }
+
+    @Test
+    fun `la composicion se guarda y se recupera`() {
+        val original = Samples.project()
+        val timeline = original.timeline.copy(
+            backgroundColor = -1,
+            tracks = original.timeline.tracks.map { track ->
+                track.copy(clips = track.clips.map {
+                    it.copy(transform = com.nexus.studio.timeline.ClipTransform(positionX = 0.25f, scale = 0.5f, rotation = 90f, blend = com.nexus.studio.timeline.BlendMode.SCREEN))
+                })
+            },
+        )
+        val project = original.copy(timeline = timeline)
+        val encoded = codec.encode(project)
+        assertEquals(project, codec.decode(encoded.payload, encoded.checksum))
+    }
+
+    @Test
+    fun `un proyecto de formato 1 se abre con la composicion por defecto`() {
+        val v1 = ProjectCodec(currentVersion = 1).encode(Samples.project())
+        assertEquals(Samples.project(), codec.decode(v1.payload, v1.checksum))
+    }
 }

@@ -201,3 +201,40 @@ class TrimClip(
         return timeline.replaceTrack(track.withClips(track.clips.map { if (it.id == clipId) updated else it }))
     }
 }
+
+/** Cambia posición, escala, rotación, opacidad, recorte... de un clip de video. */
+class SetClipTransform(
+    private val clipId: String,
+    private val transform: ClipTransform,
+    override val label: String = "Ajustar imagen",
+) : EditCommand {
+    override fun apply(timeline: Timeline): Timeline {
+        val (track, clip) = timeline.requireClip(clipId)
+        track.requireEditable()
+        if (track.type == TrackType.AUDIO) reject("Un clip de audio no tiene imagen")
+        val updated = clip.copy(transform = transform.sanitized())
+        return timeline.replaceTrack(track.withClips(track.clips.map { if (it.id == clipId) updated else it }))
+    }
+}
+
+/** Color que se ve donde ninguna capa cubre el lienzo (ARGB). */
+class SetBackgroundColor(private val color: Int) : EditCommand {
+    override val label = "Cambiar fondo"
+    override fun apply(timeline: Timeline): Timeline = timeline.copy(backgroundColor = color)
+}
+
+/** Sube o baja una pista cambiándola con la vecina de su mismo tipo (cambia qué capa queda encima). */
+class ReorderTrack(private val trackId: String, private val up: Boolean) : EditCommand {
+    override val label = if (up) "Subir pista" else "Bajar pista"
+    override fun apply(timeline: Timeline): Timeline {
+        val track = timeline.requireTrack(trackId)
+        val from = timeline.tracks.indexOfFirst { it.id == trackId }
+        val candidates = if (up) (from - 1 downTo 0) else (from + 1 until timeline.tracks.size)
+        val to = candidates.firstOrNull { timeline.tracks[it].type == track.type }
+            ?: reject(if (up) "Esta pista ya está arriba del todo" else "Esta pista ya está abajo del todo")
+        val list = timeline.tracks.toMutableList()
+        list[from] = list[to]
+        list[to] = track
+        return timeline.copy(tracks = list)
+    }
+}

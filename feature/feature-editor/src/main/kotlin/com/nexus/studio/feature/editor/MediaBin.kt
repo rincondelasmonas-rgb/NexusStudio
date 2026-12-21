@@ -65,6 +65,7 @@ internal fun LazyListScope.mediaBinItems(
     onSelect: (String) -> Unit,
     onRelink: (String) -> Unit,
     onAddToTimeline: (String) -> Unit,
+    onAddAsLayer: (String) -> Unit,
     onRemove: (Asset) -> Unit,
 ) {
     item(key = "bin-header") {
@@ -115,6 +116,7 @@ internal fun LazyListScope.mediaBinItems(
             onSelect = { onSelect(asset.id) },
             onRelink = { onRelink(asset.id) },
             onAddToTimeline = { onAddToTimeline(asset.id) },
+            onAddAsLayer = { onAddAsLayer(asset.id) },
             onRemove = { onRemove(asset) },
         )
     }
@@ -129,6 +131,7 @@ private fun AssetRow(
     onSelect: () -> Unit,
     onRelink: () -> Unit,
     onAddToTimeline: () -> Unit,
+    onAddAsLayer: () -> Unit,
     onRemove: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -182,6 +185,7 @@ private fun AssetRow(
                     NexusOutlinedButton(text = "Relocalizar", onClick = onRelink)
                 } else {
                     NexusOutlinedButton(text = "Añadir a la línea", onClick = onAddToTimeline)
+                    if (asset.hasVideo) NexusOutlinedButton(text = "Añadir como capa", onClick = onAddAsLayer)
                 }
             }
 
@@ -201,6 +205,16 @@ private fun AssetRow(
                             onAddToTimeline()
                         },
                     )
+                    if (asset.hasVideo) {
+                        DropdownMenuItem(
+                            text = { Text("Añadir como capa encima") },
+                            enabled = !problem,
+                            onClick = {
+                                menuOpen = false
+                                onAddAsLayer()
+                            },
+                        )
+                    }
                     DropdownMenuItem(text = { Text("Relocalizar archivo") }, onClick = {
                         menuOpen = false
                         onRelink()

@@ -4,6 +4,8 @@ import com.nexus.studio.core.common.FrameRate
 import com.nexus.studio.core.common.TimeRange
 import com.nexus.studio.core.common.TimeUs
 
+const val BACKGROUND_BLACK: Int = -16777216 // 0xFF000000
+
 enum class TrackType { VIDEO, AUDIO, TEXT, OVERLAY }
 
 /**
@@ -16,6 +18,8 @@ data class Clip(
     val assetId: String?,
     val timelineRange: TimeRange,
     val sourceStart: TimeUs = TimeUs.ZERO,
+    /** Cómo se coloca la imagen en el lienzo (no afecta al audio). */
+    val transform: ClipTransform = ClipTransform.DEFAULT,
 )
 
 data class Track(
@@ -35,6 +39,8 @@ data class Track(
 data class Timeline(
     val frameRate: FrameRate,
     val tracks: List<Track> = emptyList(),
+    /** Color de fondo del lienzo (ARGB). */
+    val backgroundColor: Int = BACKGROUND_BLACK,
 ) {
     val duration: TimeUs
         get() = tracks.flatMap { it.clips }.maxOfOrNull { it.timelineRange.end } ?: TimeUs.ZERO

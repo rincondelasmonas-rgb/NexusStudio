@@ -1,24 +1,48 @@
 package com.nexus.studio.rendering
 
 import android.view.Surface
-import com.nexus.studio.core.common.TimeUs
-import com.nexus.studio.effects.Effect
+import com.nexus.studio.timeline.ClipTransform
 
-/** Una capa visible en un instante dado, ya resuelta (sin keyframes pendientes). */
+/** Una capa de un fotograma: de qué entrada sale la imagen y cómo se coloca. */
 data class RenderLayer(
-    val clipId: String,
-    val opacity: Float = 1f,
-    val effects: List<Effect> = emptyList(),
+    val inputId: Int,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    val transform: ClipTransform,
 )
 
-/** Lista ordenada de capas (de abajo hacia arriba) que forman un fotograma. */
-data class FrameGraph(val layers: List<RenderLayer>)
+/** Todo lo necesario para componer un fotograma; las capas van de abajo hacia arriba. */
+data class FrameGraph(
+    val canvasWidth: Int,
+    val canvasHeight: Int,
+    val backgroundColor: Int,
+    val layers: List<RenderLayer>,
+)
+
+/** Entrada de imagen: un decodificador escribe en [surface] y el compositor la usa como textura. */
+class CompositorInput(val id: Int, val surface: Surface)
 
 /**
- * Compone y dibuja fotogramas. La interfaz no sabe si detrás hay OpenGL ES o,
- * en el futuro, Vulkan: se puede cambiar el motor sin tocar la interfaz de usuario.
+ * Compone varias entradas de video en una superficie. La interfaz no sabe si
+ * detrás hay OpenGL ES o, en el futuro, Vulkan. Se llama desde el hilo principal.
  */
-interface Renderer {
-    fun renderFrame(graph: FrameGraph, time: TimeUs, target: Surface)
+interface Compositor {
+    /** Null si el hardware gráfico no está disponible. */
+    fun createInput(): CompositorInput?
+
+    fun releaseInput(id: Int)
+
+    /** Olvida la última imagen de una entrada (cambia de archivo). */
+    fun clearInput(id: Int)
+
+    /** Dónde se dibuja. Al pasar null se espera a que la superficie quede libre. */
+    fun setOutput(surface: Surface?)
+
+    /** Guarda la descripción del fotograma actual y lo dibuja. */
+    fun submit(graph: FrameGraph)
+
+    /** Vuelve a dibujar (por ejemplo al cambiar el tamaño de la superficie). */
+    fun redraw()
+
     fun release()
 }

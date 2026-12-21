@@ -26,7 +26,7 @@ Documento vivo. Describe las decisiones de la Fase 1 y se actualiza en cada fase
 | `engine:project-engine` | Kotlin JVM | Modelo de proyecto y repositorio | Modelo, Fase 2 |
 | `engine:media-engine` | Android | Lectura de metadatos | Interfaces, Fase 2 |
 | `engine:playback-engine` | Android | Reproducción | Interfaces, Fase 2 |
-| `engine:rendering-engine` | Android | Composición en GPU | Interfaces, Fase 4 |
+| `engine:rendering-engine` | Android | Composición en GPU | OpenGL ES hecho (Fase 4) |
 | `engine:audio-engine` | Android | Mezcla de audio | Interfaces, Fase 6 |
 | `engine:export-engine` | Android | Exportación y detección de hardware | Detección de hardware hecha; exportación en Fase 5 |
 | `feature:feature-home` | Android + Compose | Pantalla de inicio | Hecho |
@@ -52,3 +52,13 @@ Redmi Note 9S (curtana), MIUI Global 12.5, Android 11 (API 30). Mínimo soportad
 - `EditorController` aplica cada edición vía `LinearEditHistory` (deshacer/rehacer con etiqueta), guarda con la sesión y recarga la vista previa conservando la posición.
 - `TimelinePanel`: regla, pistas, clips y cabezal. Pulsación larga + arrastre mueve; los extremos del clip seleccionado recortan.
 - Límites conocidos: la vista previa reproduce la primera pista de video visible; el mezclado de audio multipista llega en la Fase 6 y la composición de capas en la Fase 4. Quitar un medio del proyecto reinicia el historial de deshacer.
+
+## Fase 4 — Composición y vista previa con OpenGL
+
+- `timeline-engine`: `ClipTransform` (posición, escala, rotación, opacidad, encaje, mezcla, volteo, recorte) y `LayerPlacement`, la única geometría que comparten el dibujo y los gestos (y que usará la exportación). Todo es independiente de la resolución.
+- `rendering-engine`: `Compositor` / `GlCompositor` (EGL + GLES 2.0 en un hilo propio, texturas externas sin copias).
+- `playback-engine`: `CompositionPlaybackEngine` usa un ExoPlayer por capa visible y por pista de audio. `CompositionPlanner` (puro) decide qué hace falta en cada instante, con precarga del clip siguiente; `TransportClock` es la referencia común y espera si una capa está cargando.
+- Orden de capas: la primera pista de video de la lista es la de arriba.
+- Formato de proyecto 2 (migración automática desde 1).
+- Límites conocidos: hasta 3 capas de video a la vez (baja solo si el teléfono no puede); el audio suena junto sin control de volumen (Fase 6); sin keyframes (Fase 9).
+

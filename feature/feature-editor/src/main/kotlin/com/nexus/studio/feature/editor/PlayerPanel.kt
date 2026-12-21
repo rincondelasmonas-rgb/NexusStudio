@@ -37,6 +37,7 @@ import com.nexus.studio.core.common.FrameRate
 import com.nexus.studio.core.common.Formatters
 import com.nexus.studio.core.common.TimeUs
 import com.nexus.studio.core.design.NexusChoiceChip
+import com.nexus.studio.core.design.NexusColors
 import com.nexus.studio.core.design.NexusIcon
 import com.nexus.studio.core.design.NexusIconButton
 import com.nexus.studio.core.design.Spacing
@@ -65,6 +66,9 @@ internal fun PlayerPanel(
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(Spacing.Small)) {
         VideoArea(state, playback, controller)
+        playback.warning?.let {
+            Text(text = it, style = MaterialTheme.typography.bodySmall, color = NexusColors.Warning)
+        }
 
         SeekBar(playback = playback, enabled = hasMedia, onSeek = controller::seek)
 
@@ -162,13 +166,16 @@ private fun VideoArea(state: EditorUiState, playback: PlaybackState, controller:
                         SurfaceView(context).also { view ->
                             view.holder.addCallback(object : SurfaceHolder.Callback {
                                 override fun surfaceCreated(holder: SurfaceHolder) = controller.setSurface(holder.surface)
-                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) =
+                                    controller.onSurfaceChanged()
                                 override fun surfaceDestroyed(holder: SurfaceHolder) = controller.setSurface(null)
                             })
                         }
                     },
                     update = { view -> applyQuality(view, quality, videoWidth, videoHeight) },
                 )
+
+                if (inTimeline) PreviewOverlay(state, playback, controller, Modifier.matchParentSize())
 
                 val message = when {
                     playback.error != null -> playback.error

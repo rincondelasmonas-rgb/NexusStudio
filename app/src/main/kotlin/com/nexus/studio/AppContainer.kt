@@ -12,10 +12,11 @@ import com.nexus.studio.media.AssetImporter
 import com.nexus.studio.media.CachedThumbnailProvider
 import com.nexus.studio.media.MediaProbe
 import com.nexus.studio.media.ThumbnailProvider
-import com.nexus.studio.playback.ExoPlaybackEngine
+import com.nexus.studio.playback.CompositionPlaybackEngine
 import com.nexus.studio.playback.PlaybackEngine
 import com.nexus.studio.project.DefaultProjectRepository
 import com.nexus.studio.project.ProjectRepository
+import com.nexus.studio.rendering.GlCompositor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,5 +47,5 @@ class AppContainer(context: Context) {
     val capabilityProbe: CapabilityProbe by lazy { MediaCodecCapabilityProbe() }
 
     /** Cada pantalla de edición tiene su propio reproductor, que libera al cerrarse. */
-    fun createPlaybackEngine(): PlaybackEngine = ExoPlaybackEngine(appContext)
+    fun createPlaybackEngine(): PlaybackEngine = CompositionPlaybackEngine(appContext, GlCompositor())
 }

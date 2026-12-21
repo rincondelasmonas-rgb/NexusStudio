@@ -341,6 +341,20 @@ private fun TrackHeader(track: Track, label: String, controller: EditorControlle
             )
             if (track.type == TrackType.VIDEO) {
                 DropdownMenuItem(
+                    text = { Text("Subir capa") },
+                    onClick = {
+                        menuOpen = false
+                        controller.moveTrack(track.id, up = true)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Bajar capa") },
+                    onClick = {
+                        menuOpen = false
+                        controller.moveTrack(track.id, up = false)
+                    },
+                )
+                DropdownMenuItem(
                     text = { Text(if (track.hidden) "Mostrar pista" else "Ocultar pista") },
                     onClick = {
                         menuOpen = false

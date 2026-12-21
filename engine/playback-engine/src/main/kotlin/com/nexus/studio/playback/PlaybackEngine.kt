@@ -26,7 +26,17 @@ data class PlaybackState(
     val videoHeight: Int = 0,
     /** Mensaje para el usuario si la reproducción falló. */
     val error: String? = null,
+    /** Aviso no fatal (por ejemplo, demasiadas capas para este teléfono). */
+    val warning: String? = null,
+    /** Capas de imagen que se están mostrando, de abajo hacia arriba. */
+    val layers: List<VisibleLayer> = emptyList(),
 )
+
+/** Una capa visible y el tamaño real de su imagen (0 mientras no se conoce). */
+data class VisibleLayer(val clipId: String, val sourceWidth: Int, val sourceHeight: Int)
+
+/** Tamaño del lienzo sobre el que se componen las capas. */
+data class CanvasSize(val width: Int, val height: Int)
 
 /** Traduce el id de un medio a la dirección de su archivo; el motor no conoce proyectos. */
 fun interface AssetResolver {
@@ -37,16 +47,26 @@ fun interface AssetResolver {
  * Reproductor de la línea de tiempo. Todas las funciones se llaman desde el
  * hilo principal.
  *
- * Fase 2: reproduce la pista principal (clips uno tras otro). La composición
- * de varias capas y efectos llega con el motor gráfico en la Fase 4.
+ * Compone todas las capas de video visibles y hace sonar las pistas no
+ * silenciadas. El volumen y la mezcla fina llegan en la Fase 6.
  */
 interface PlaybackEngine {
     val state: StateFlow<PlaybackState>
 
-    fun load(timeline: Timeline, assets: AssetResolver)
+    /**
+     * Abre otra composición: pausa y vuelve al principio.
+     * @param canvas tamaño del lienzo; null = el del primer video.
+     */
+    fun load(timeline: Timeline, assets: AssetResolver, canvas: CanvasSize? = null)
+
+    /** Aplica cambios a la composición abierta conservando la posición. */
+    fun update(timeline: Timeline)
 
     /** Dónde se dibuja el video. Null al destruirse la superficie. */
     fun setVideoSurface(surface: Surface?)
+
+    /** La superficie cambió de tamaño: hay que volver a dibujar. */
+    fun onSurfaceChanged()
 
     fun play()
     fun pause()

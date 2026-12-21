@@ -8,5 +8,6 @@ android {
 
 dependencies {
     api(project(":core:core-common"))
+    api(project(":engine:timeline-engine"))
     api(project(":engine:effects-engine"))
 }

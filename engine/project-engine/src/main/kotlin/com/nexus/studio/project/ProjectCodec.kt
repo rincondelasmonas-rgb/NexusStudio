@@ -3,7 +3,12 @@ package com.nexus.studio.project
 import com.nexus.studio.core.common.FrameRate
 import com.nexus.studio.core.common.TimeRange
 import com.nexus.studio.core.common.TimeUs
+import com.nexus.studio.timeline.BACKGROUND_BLACK
+import com.nexus.studio.timeline.BlendMode
 import com.nexus.studio.timeline.Clip
+import com.nexus.studio.timeline.ClipTransform
+import com.nexus.studio.timeline.Crop
+import com.nexus.studio.timeline.FitMode
 import com.nexus.studio.timeline.Timeline
 import com.nexus.studio.timeline.Track
 import com.nexus.studio.timeline.TrackType
@@ -39,12 +44,18 @@ class ProjectMigration(val from: Int, val to: Int, val transform: (JsonObject) -
 data class EncodedProject(val formatVersion: Int, val payload: String, val checksum: Long)
 
 /**
+ * Migraciones de fábrica. La versión 2 añadió la composición (transformación de
+ * cada clip y color de fondo); los proyectos 1 usan los valores por defecto.
+ */
+val DEFAULT_MIGRATIONS: List<ProjectMigration> = listOf(ProjectMigration(1, 2) { it })
+
+/**
  * Convierte proyectos a texto JSON versionado y de vuelta. Cada texto lleva su
  * versión de formato y una suma de verificación (CRC32) para detectar daños.
  * Lee proyectos antiguos aplicando las [migrations] en cadena.
  */
 class ProjectCodec(
-    private val migrations: List<ProjectMigration> = emptyList(),
+    private val migrations: List<ProjectMigration> = DEFAULT_MIGRATIONS,
     private val currentVersion: Int = CURRENT_FORMAT_VERSION,
 ) {
     private val json = Json {
@@ -101,7 +112,7 @@ class ProjectCodec(
         CRC32().also { it.update(payload.toByteArray(Charsets.UTF_8)) }.value
 }
 
-// --- Formato en disco, versión 1 --------------------------------------------------------------
+// --- Formato en disco, versión 2 --------------------------------------------------------------
 // Son clases separadas del modelo de dominio a propósito: el formato guardado se mantiene
 // estable aunque el modelo cambie, y los cambios pasan por una migración explícita.
 
@@ -118,6 +129,7 @@ internal data class ProjectDto(
     val fpsDen: Int,
     val assets: List<AssetDto> = emptyList(),
     val tracks: List<TrackDto> = emptyList(),
+    val backgroundColor: Int = BACKGROUND_BLACK,
 )
 
 @Serializable
@@ -155,7 +167,35 @@ internal data class ClipDto(
     val startUs: Long,
     val endUs: Long,
     val sourceStartUs: Long = 0,
+    val transform: TransformDto? = null,
 )
+
+@Serializable
+internal data class TransformDto(
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val scale: Float = 1f,
+    val rotation: Float = 0f,
+    val opacity: Float = 1f,
+    val fit: String = "FIT",
+    val blend: String = "NORMAL",
+    val flipH: Boolean = false,
+    val flipV: Boolean = false,
+    val cropLeft: Float = 0f,
+    val cropTop: Float = 0f,
+    val cropRight: Float = 0f,
+    val cropBottom: Float = 0f,
+)
+
+private fun ClipTransform.toDto() = TransformDto(
+    positionX, positionY, scale, rotation, opacity, fit.name, blend.name,
+    flipHorizontal, flipVertical, crop.left, crop.top, crop.right, crop.bottom,
+)
+
+private fun TransformDto.toDomain() = ClipTransform(
+    x, y, scale, rotation, opacity, FitMode.valueOf(fit), BlendMode.valueOf(blend),
+    flipH, flipV, Crop(cropLeft, cropTop, cropRight, cropBottom),
+).sanitized()
 
 private fun Project.toDto(version: Int) = ProjectDto(
     formatVersion = version,
@@ -169,6 +209,7 @@ private fun Project.toDto(version: Int) = ProjectDto(
     fpsDen = frameRate.den,
     assets = assets.map { it.toDto() },
     tracks = timeline.tracks.map { it.toDto() },
+    backgroundColor = timeline.backgroundColor,
 )
 
 private fun Asset.toDto() = AssetDto(
@@ -201,6 +242,7 @@ private fun Track.toDto() = TrackDto(
             startUs = it.timelineRange.start.value,
             endUs = it.timelineRange.end.value,
             sourceStartUs = it.sourceStart.value,
+            transform = it.transform.takeIf { t -> t != ClipTransform.DEFAULT }?.toDto(),
         )
     },
 )
@@ -222,7 +264,7 @@ private fun ProjectDto.toDomain(): Project {
         name = name,
         resolution = Resolution(width, height),
         frameRate = rate,
-        timeline = Timeline(rate, trackList),
+        timeline = Timeline(rate, trackList, backgroundColor),
         assets = assetList,
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis,
@@ -258,6 +300,7 @@ private fun TrackDto.toDomain() = Track(
             assetId = it.assetId,
             timelineRange = TimeRange(TimeUs(it.startUs), TimeUs(it.endUs)),
             sourceStart = TimeUs(it.sourceStartUs),
+            transform = it.transform?.toDomain() ?: ClipTransform.DEFAULT,
         )
     },
     locked = locked,

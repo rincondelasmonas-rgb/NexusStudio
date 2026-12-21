@@ -5,7 +5,7 @@ import com.nexus.studio.core.common.TimeUs
 import com.nexus.studio.timeline.Timeline
 
 /** Versión del formato de proyecto guardado. Sube cuando el formato cambia. */
-const val CURRENT_FORMAT_VERSION = 1
+const val CURRENT_FORMAT_VERSION = 2
 
 data class Resolution(val width: Int, val height: Int) {
     init {

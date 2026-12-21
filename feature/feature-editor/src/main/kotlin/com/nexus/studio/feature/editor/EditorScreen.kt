@@ -126,6 +126,8 @@ fun EditorScreen(controller: EditorController, onBack: () -> Unit) {
                             PlayerPanel(state, playback, controller)
                             Spacer(Modifier.height(Spacing.Card))
                             TimelinePanel(state, playback, controller)
+                            Spacer(Modifier.height(Spacing.Card))
+                            CompositionPanel(state, playback, controller)
                         }
                         LazyColumn(
                             modifier = Modifier
@@ -135,7 +137,7 @@ fun EditorScreen(controller: EditorController, onBack: () -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(Spacing.Small),
                         ) {
                             noticeItems(state, controller::dismissNotice)
-                            mediaBinItems(state, controller.thumbnails, { startImport() }, controller::select, startRelink, controller::addToTimeline, { removeTarget = it })
+                            mediaBinItems(state, controller.thumbnails, { startImport() }, controller::select, startRelink, controller::addToTimeline, controller::addAsLayer, { removeTarget = it })
                         }
                     }
                 } else {
@@ -147,7 +149,8 @@ fun EditorScreen(controller: EditorController, onBack: () -> Unit) {
                         noticeItems(state, controller::dismissNotice)
                         item(key = "player") { PlayerPanel(state, playback, controller) }
                         item(key = "timeline") { TimelinePanel(state, playback, controller) }
-                        mediaBinItems(state, controller.thumbnails, { startImport() }, controller::select, startRelink, controller::addToTimeline, { removeTarget = it })
+                        item(key = "composition") { CompositionPanel(state, playback, controller) }
+                        mediaBinItems(state, controller.thumbnails, { startImport() }, controller::select, startRelink, controller::addToTimeline, controller::addAsLayer, { removeTarget = it })
                     }
                 }
             }

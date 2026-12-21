@@ -9,6 +9,7 @@ android {
 dependencies {
     api(project(":core:core-common"))
     api(project(":engine:timeline-engine"))
+    api(project(":engine:rendering-engine"))
     api(libs.coroutines.core)
     implementation(libs.coroutines.android)
     implementation(libs.media3.exoplayer)

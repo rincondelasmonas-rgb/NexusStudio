@@ -11,6 +11,7 @@ import com.nexus.studio.core.files.FileAccess
 import com.nexus.studio.media.AssetImporter
 import com.nexus.studio.media.ImportOutcome
 import com.nexus.studio.media.ThumbnailProvider
+import com.nexus.studio.playback.CanvasSize
 import com.nexus.studio.playback.PlaybackEngine
 import com.nexus.studio.playback.PlaybackState
 import com.nexus.studio.playback.PreviewQuality
@@ -23,6 +24,12 @@ import com.nexus.studio.project.SaveState
 import com.nexus.studio.timeline.AddClip
 import com.nexus.studio.timeline.AddTrack
 import com.nexus.studio.timeline.Clip
+import com.nexus.studio.timeline.ClipTransform
+import com.nexus.studio.timeline.CompositeCommand
+import com.nexus.studio.timeline.ReorderTrack
+import com.nexus.studio.timeline.SetBackgroundColor
+import com.nexus.studio.timeline.SetClipTransform
+import com.nexus.studio.timeline.firstOverlap
 import com.nexus.studio.timeline.DeleteClip
 import com.nexus.studio.timeline.EditCommand
 import com.nexus.studio.timeline.EditRejectedException
@@ -75,11 +82,19 @@ data class EditorUiState(
     val redoLabel: String? = null,
     /** Zoom de la línea de tiempo: píxeles (dp) por segundo. */
     val pixelsPerSecond: Float = DEFAULT_ZOOM,
+    /** Ajuste de imagen que se está probando con el dedo y aún no está en el historial. */
+    val draft: TransformDraft? = null,
 ) {
+    /** Transformación que se está viendo de un clip (la de prueba si la hay). */
+    fun transformOf(clipId: String): ClipTransform? =
+        draft?.takeIf { it.clipId == clipId }?.transform ?: timeline?.locate(clipId)?.clip?.transform
+
     val selectedAsset: Asset? get() = project?.asset(selectedAssetId ?: return null)
     val timeline: Timeline? get() = project?.timeline
     val hasClips: Boolean get() = timeline?.tracks?.any { it.clips.isNotEmpty() } == true
 }
+
+data class TransformDraft(val clipId: String, val transform: ClipTransform)
 
 const val MIN_ZOOM = 10f
 const val MAX_ZOOM = 600f
@@ -114,6 +129,8 @@ class EditorController(
     private val undoLabels = ArrayDeque<String>()
     private val redoLabels = ArrayDeque<String>()
     private var nextNoticeId = 1L
+    /** True mientras el reproductor tiene abierto el montaje (y no un medio suelto). */
+    private var timelineLoaded = false
 
     init {
         openProject()
@@ -245,7 +262,8 @@ class EditorController(
         val inSource = _state.value.monitor == Monitor.SOURCE
         if (inSource && _state.value.selectedAssetId == assetId) {
             engine.pause()
-            engine.load(Timeline(s.project.value.frameRate, emptyList())) { null }
+            timelineLoaded = false
+            engine.load(Timeline(s.project.value.frameRate, emptyList()), { null })
         }
         thumbnails.forget(assetId)
         s.update { it.withoutAsset(assetId) }
@@ -264,7 +282,7 @@ class EditorController(
                 redoLabel = null,
             )
         }
-        if (!inSource) reloadTimeline(keepPosition = true)
+        if (!inSource) refreshTimeline()
     }
 
     /** Apunta un medio ausente a otro archivo, conservando su identidad para que los clips sigan funcionando. */
@@ -295,7 +313,7 @@ class EditorController(
                     if (_state.value.monitor == Monitor.SOURCE && _state.value.selectedAssetId == assetId) {
                         loadInViewer(asset)
                     } else if (_state.value.monitor == Monitor.TIMELINE) {
-                        reloadTimeline(keepPosition = true)
+                        refreshTimeline()
                     }
                 }
             }
@@ -314,23 +332,34 @@ class EditorController(
             type = if (asset.hasVideo) TrackType.VIDEO else TrackType.AUDIO,
             clips = listOf(Clip("viewer-clip", asset.id, TimeRange(TimeUs.ZERO, asset.duration))),
         )
-        engine.load(Timeline(rate, listOf(track))) { id -> session?.project?.value?.asset(id)?.uri }
+        timelineLoaded = false
+        engine.load(Timeline(rate, listOf(track)), { id -> session?.project?.value?.asset(id)?.uri })
     }
-
 
     // --- línea de tiempo ------------------------------------------------------------------------------
 
     /** Cambia el reproductor al montaje completo. */
     fun showTimeline() {
+        if (_state.value.monitor == Monitor.TIMELINE && !_state.value.loading && timelineLoaded) return
         _state.update { it.copy(monitor = Monitor.TIMELINE) }
-        reloadTimeline(keepPosition = false)
+        loadTimeline()
     }
 
-    private fun reloadTimeline(keepPosition: Boolean) {
+    private fun loadTimeline() {
         val project = session?.project?.value ?: return
-        val position = if (keepPosition) engine.state.value.position else TimeUs.ZERO
-        engine.load(project.timeline) { id -> session?.project?.value?.asset(id)?.uri }
-        if (position.value > 0 && project.timeline.duration.value > 0) engine.seek(position)
+        engine.load(
+            project.timeline,
+            { id -> session?.project?.value?.asset(id)?.uri },
+            CanvasSize(project.resolution.width, project.resolution.height),
+        )
+        timelineLoaded = true
+    }
+
+    /** Refleja en la vista previa los cambios del montaje sin perder la posición. */
+    private fun refreshTimeline() {
+        if (!timelineLoaded) return loadTimeline()
+        val timeline = session?.project?.value?.timeline ?: return
+        engine.update(timeline)
     }
 
     /** Aplica una edición: la registra en el historial, guarda el proyecto y actualiza la vista previa. */
@@ -359,6 +388,7 @@ class EditorController(
         _state.update {
             it.copy(
                 monitor = Monitor.TIMELINE,
+                draft = null,
                 selectedClipId = it.selectedClipId?.takeIf { id -> timeline.locate(id) != null },
                 canUndo = h.canUndo,
                 canRedo = h.canRedo,
@@ -366,7 +396,7 @@ class EditorController(
                 redoLabel = redoLabels.lastOrNull(),
             )
         }
-        reloadTimeline(keepPosition = true)
+        refreshTimeline()
     }
 
     fun undo() {
@@ -385,7 +415,89 @@ class EditorController(
         commitTimeline()
     }
 
-    fun selectClip(clipId: String?) = _state.update { it.copy(selectedClipId = clipId) }
+    fun selectClip(clipId: String?) {
+        if (_state.value.draft?.clipId != clipId) commitTransform()
+        _state.update { it.copy(selectedClipId = clipId) }
+    }
+
+    // --- composición ----------------------------------------------------------------------------------
+
+    /** Muestra un ajuste sin guardarlo todavía (mientras se arrastra un control). */
+    fun previewTransform(clipId: String, transform: ClipTransform) {
+        val h = history ?: return
+        if (_state.value.monitor != Monitor.TIMELINE) return
+        val clean = transform.sanitized()
+        val preview = try {
+            SetClipTransform(clipId, clean).apply(h.timeline)
+        } catch (e: EditRejectedException) {
+            addNotice(e.message ?: "No se pudo ajustar.", isError = true)
+            return
+        }
+        engine.pause()
+        _state.update { it.copy(draft = TransformDraft(clipId, clean)) }
+        engine.update(preview)
+    }
+
+    /** Guarda el ajuste que se estaba probando como un solo paso de deshacer. */
+    fun commitTransform() {
+        val draft = _state.value.draft ?: return
+        _state.update { it.copy(draft = null) }
+        edit(SetClipTransform(draft.clipId, draft.transform))
+    }
+
+    fun setTransform(clipId: String, transform: ClipTransform) {
+        _state.update { it.copy(draft = null) }
+        edit(SetClipTransform(clipId, transform))
+    }
+
+    fun setBackground(color: Int) { edit(SetBackgroundColor(color)) }
+
+    fun moveTrack(trackId: String, up: Boolean) { edit(ReorderTrack(trackId, up)) }
+
+    /**
+     * Pone el video como capa encima de lo que haya en el cabezal, a media
+     * escala. Usa una pista libre que quede por encima o crea una nueva.
+     */
+    fun addAsLayer(assetId: String) {
+        val h = history ?: return
+        val project = session?.project?.value ?: return
+        val asset = project.asset(assetId) ?: return
+        if (!asset.hasVideo || asset.duration.value <= 0) {
+            addNotice("Solo un video puede ser una capa.", isError = true)
+            return
+        }
+        val rate = project.frameRate
+        val start = if (_state.value.monitor == Monitor.TIMELINE) {
+            rate.frameToTime(rate.timeToFrame(engine.state.value.position))
+        } else {
+            TimeUs.ZERO
+        }
+        val range = TimeRange(start, start + asset.duration)
+        val video = h.timeline.tracks.filter { it.type == TrackType.VIDEO }
+        // La lista va de arriba abajo: solo sirven las pistas por encima de todo lo que ocupa ese tramo.
+        val free = video.takeWhile { it.firstOverlap(range) == null }.lastOrNull { !it.locked && !it.hidden }
+        val base = video.any { it.firstOverlap(range) != null }
+        val clip = Clip(
+            id = ids.newId(),
+            assetId = asset.id,
+            timelineRange = range,
+            transform = if (base) ClipTransform(scale = 0.5f) else ClipTransform.DEFAULT,
+        )
+        val command = if (free != null) {
+            AddClip(free.id, clip)
+        } else {
+            if (video.size >= MAX_TRACKS_PER_TYPE) {
+                addNotice("Ya hay $MAX_TRACKS_PER_TYPE pistas de video, que es el máximo.", isError = true)
+                return
+            }
+            val track = Track(ids.newId(), TrackType.VIDEO)
+            CompositeCommand("Añadir capa", listOf(AddTrack(track, 0), AddClip(track.id, clip)))
+        }
+        if (edit(command)) {
+            _state.update { it.copy(selectedClipId = clip.id) }
+            engine.seek(start)
+        }
+    }
 
     fun setZoom(pixelsPerSecond: Float) =
         _state.update { it.copy(pixelsPerSecond = pixelsPerSecond.coerceIn(MIN_ZOOM, MAX_ZOOM)) }
@@ -407,7 +519,9 @@ class EditorController(
             return
         }
         val type = if (asset.hasVideo) TrackType.VIDEO else TrackType.AUDIO
-        val track = h.timeline.tracks.firstOrNull { it.type == type && !it.locked }
+        // La pista principal es la de abajo (V1); las de encima son capas.
+        val candidates = h.timeline.tracks.filter { it.type == type && !it.locked }
+        val track = if (type == TrackType.VIDEO) candidates.lastOrNull() else candidates.firstOrNull()
         if (track == null) {
             addNotice(
                 if (type == TrackType.VIDEO) "No hay ninguna pista de video libre. Añade una o desbloquéala." else "No hay ninguna pista de audio libre. Añade una o desbloquéala.",
@@ -497,6 +611,7 @@ class EditorController(
     // --- reproductor --------------------------------------------------------------------------------
 
     fun setSurface(surface: Surface?) = engine.setVideoSurface(surface)
+    fun onSurfaceChanged() = engine.onSurfaceChanged()
     fun play() = engine.play()
     fun pause() = engine.pause()
     fun seek(position: TimeUs) = engine.seek(position)
