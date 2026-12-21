@@ -44,3 +44,11 @@ Ver `gradle/libs.versions.toml`. Versiones comprobadas contra la documentación 
 ## Dispositivo de referencia
 
 Redmi Note 9S (curtana), MIUI Global 12.5, Android 11 (API 30). Mínimo soportado: Android 8.0 (API 26).
+
+## Fase 3 — Línea de tiempo editable
+
+- `timeline-engine`: comandos puros e inmutables (`AddClip`, `SplitClip`, `DeleteClip` con ripple, `MoveClip`, `TrimClip`, `AddTrack`, `RemoveTrack`, `SetTrackFlags`). Una operación imposible lanza `EditRejectedException` con un mensaje para el usuario y no toca el historial.
+- `Snapping`: imanta bordes de clips, el inicio y el cabezal. `Timeline.validate()` comprueba las reglas (sin solapes, ids únicos).
+- `EditorController` aplica cada edición vía `LinearEditHistory` (deshacer/rehacer con etiqueta), guarda con la sesión y recarga la vista previa conservando la posición.
+- `TimelinePanel`: regla, pistas, clips y cabezal. Pulsación larga + arrastre mueve; los extremos del clip seleccionado recortan.
+- Límites conocidos: la vista previa reproduce la primera pista de video visible; el mezclado de audio multipista llega en la Fase 6 y la composición de capas en la Fase 4. Quitar un medio del proyecto reinicia el historial de deshacer.
